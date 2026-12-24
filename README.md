@@ -17,6 +17,49 @@ an explicit scope. OpenFeign forwards the authenticated bearer token only to the
 The two order APIs enforce per-user ownership. Passwords/hashes and signing keys are never in API responses.
 No hardcoded signing key, no unauthenticated H2 console. Health is public with details hidden.
 
+## Run all services with Docker Compose (Windows PowerShell)
+
+Install/start Docker Desktop with Linux containers and ensure **Docker Compose v2** and Java 17+ are available.
+Stop locally running applications using port 8998 before starting Compose.
+
+From the repository root, generate the JWT keys and separate persistent H2 database passwords once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/Setup-Docker.ps1
+docker compose --env-file .env.docker up -d --build --wait
+```
+
+The setup script reuses existing keys and never overwrites `.env.docker`. The build uses a Maven/Java 17 builder
+and a smaller Java 17 runtime, running with an unprivileged user. Compose starts ProductService, then OrderService,
+then OrderServiceWeb, waiting on each health endpoint.
+
+Only OrderServiceWeb is published to the host, at **http://localhost:8998**. The other services communicate
+through Docker service DNS names (`http://product-service:8082` and `http://order-service:8081`).
+All containers get the public signing key; only OrderServiceWeb gets the private signing key. This setup injects
+secrets through environment variables for local development (visible to Docker administrators); do not use it
+unchanged in production. The ignored key files, `.env.docker`, and database files are excluded from the build context.
+
+```powershell
+docker compose --env-file .env.docker ps
+docker compose --env-file .env.docker logs -f
+Invoke-RestMethod http://localhost:8998/actuator/health
+```
+
+Use the API walkthrough below to register, log in, create an order and fetch it. Python users can also run
+`python tools/docker-smoke.py` for an end-to-end smoke test; it creates a new random test user and order each run.
+
+To rebuild after code changes, run `docker compose --env-file .env.docker up -d --build --wait` again.
+To stop all services while preserving the named H2 data volumes:
+
+```powershell
+docker compose --env-file .env.docker down
+```
+
+Keep `.env.docker` and its database passwords alongside the volumes; deleting it and regenerating passwords will
+prevent access to existing H2 files. Do not run `down --volumes` unless you intentionally want to erase both local
+databases; if resetting user storage, rotate keys to prevent old tokens authorizing recycled user IDs.
+Do not print the resolved Compose configuration because it contains secret values; use `config --quiet` for validation.
+
 ## Run locally on Windows (PowerShell)
 
 From the repository root, generate one signing key pair:
@@ -116,4 +159,5 @@ claim/scope checks, ownership and token relay. CI runs the same Maven reactor.
   A failed client call must not be blindly retried because an order may have been committed.
 - Rotate any previous JWT secret committed in repository history if it was ever used outside this demo.
   Removing it from current files does not erase the history.
+
 

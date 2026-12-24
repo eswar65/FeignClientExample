@@ -1,0 +1,94 @@
+name: feign-example
+
+services:
+  product-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: ProductService
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      SERVER_ADDRESS: "0.0.0.0"
+      SERVER_PORT: "8082"
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY:?Run tools/Setup-Docker.ps1 first}"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://127.0.0.1:8082/actuator/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 45s
+
+  order-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: OrderService
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      SERVER_ADDRESS: "0.0.0.0"
+      SERVER_PORT: "8081"
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY:?Run tools/Setup-Docker.ps1 first}"
+      PRODUCT_SERVICE_URL: "http://product-service:8082"
+      DB_URL: "jdbc:h2:file:/app/data/orderdb"
+      DB_USERNAME: "sa"
+      DB_PASSWORD: "${ORDER_DB_PASSWORD:?Run tools/Setup-Docker.ps1 first}"
+    volumes:
+      - order-data:/app/data
+    depends_on:
+      product-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://127.0.0.1:8081/actuator/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 45s
+
+  order-service-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: OrderServiceWeb
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      SERVER_ADDRESS: "0.0.0.0"
+      SERVER_PORT: "8998"
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY:?Run tools/Setup-Docker.ps1 first}"
+      JWT_PRIVATE_KEY: "${JWT_PRIVATE_KEY:?Run tools/Setup-Docker.ps1 first}"
+      ORDER_SERVICE_URL: "http://order-service:8081"
+      DB_URL: "jdbc:h2:file:/app/data/userdb"
+      DB_USERNAME: "sa"
+      DB_PASSWORD: "${USER_DB_PASSWORD:?Run tools/Setup-Docker.ps1 first}"
+    ports:
+      - "127.0.0.1:8998:8998"
+    volumes:
+      - user-data:/app/data
+    depends_on:
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://127.0.0.1:8998/actuator/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 45s
+
+volumes:
+  order-data:
+  user-data:
+

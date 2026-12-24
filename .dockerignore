@@ -1,0 +1,25 @@
+# Never send repository history, credentials, databases, or compiled artifacts to the builder.
+.git
+**/.git
+keys
+**/keys
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.b64
+**/*.p12
+**/*.jks
+**/data
+**/*.mv.db
+**/*.trace.db
+**/target
+**/*.log
+.metadata
+.sonarlint
+**/.settings
+**/.idea
+**/*.iml
+
