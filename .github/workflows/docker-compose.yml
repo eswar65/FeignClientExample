@@ -1,0 +1,48 @@
+name: Docker Compose smoke test
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Generate isolated test credentials and start services
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          java tools/GenerateJwtKeys.java
+          {
+            printf 'JWT_PUBLIC_KEY=%s\n' "$(cat keys/jwt-public.b64)"
+            printf 'JWT_PRIVATE_KEY=%s\n' "$(cat keys/jwt-private.b64)"
+            printf 'ORDER_DB_PASSWORD=%s\n' "$(openssl rand -base64 32)"
+            printf 'USER_DB_PASSWORD=%s\n' "$(openssl rand -base64 32)"
+          } > .env.docker
+          docker compose --env-file .env.docker config --quiet
+          docker compose --env-file .env.docker up -d --build --wait --wait-timeout 200
+      - name: Test actual HTTP calls across all three containers
+        run: python3 tools/docker-smoke.py
+      - name: Print logs on failure
+        if: failure()
+        run: |
+          if [ -f .env.docker ]; then
+            docker compose --env-file .env.docker logs --no-color --tail=120
+          fi
+      - name: Remove isolated CI containers and test volumes
+        if: always()
+        run: |
+          if [ -f .env.docker ]; then
+            docker compose --env-file .env.docker down --volumes --remove-orphans
+          fi
+
