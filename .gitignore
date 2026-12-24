@@ -19,3 +19,14 @@ target/
 # Logs and secrets
 *.log
 .env
+
+# Generated local data and signing keys
+**/data/
+keys/
+*.pem
+*.key
+*.p12
+*.jks
+.env.*
+!.env.example
+

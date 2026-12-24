@@ -1,64 +1,64 @@
 package com.apps.orders.controller;
 
-import java.util.List;
-import java.util.Optional;
-
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-import com.apps.orders.dto.OrderResponse;
-import com.apps.orders.dto.UserDTO;
-import com.apps.orders.dto.UserOrderResponse;
-import com.apps.orders.entity.User;
+import com.apps.orders.dto.*;
 import com.apps.orders.feignClient.OrderClient;
 import com.apps.orders.service.UserService;
+import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/users")
 public class UserController {
+    private final UserService userService;
+    private final OrderClient orderClient;
 
-	private final UserService userService;
+    public UserController(UserService userService, OrderClient orderClient) {
+        this.userService = userService;
+        this.orderClient = orderClient;
+    }
 
-	private final OrderClient orderClient;
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    public UserResponse registerUser(@Valid @RequestBody UserDTO dto) {
+        return userService.registerUser(dto);
+    }
 
-	public UserController(UserService userService, OrderClient orderClient) {
-		this.userService = userService;
-		this.orderClient = orderClient;
-	}
+    @PostMapping("/login")
+    public ResponseEntity<TokenResponse> loginUser(@Valid @RequestBody LoginRequest dto) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(userService.login(dto));
+    }
 
-	@PostMapping("/register")
-	public ResponseEntity<User> registerUser(@RequestBody UserDTO dto) {
-		User user = userService.registerUser(dto);
-		userService.printConfigurations();
-		return ResponseEntity.ok(user);
-	}
+    @GetMapping("/{id}")
+    public UserResponse getUser(@PathVariable("id") Long id, @AuthenticationPrincipal Jwt jwt) {
+        requireOwner(id, jwt);
+        return userService.findById(id);
+    }
 
-	@PostMapping("/login")
-	public ResponseEntity<String> loginUser(@RequestBody UserDTO dto) {
-		Optional<User> user = userService.findByUsername(dto.getUsername());
-		if (user.isPresent()) {
-			return ResponseEntity.ok("Login Successfully");
-		}
-		return ResponseEntity.status(401).body("Invalid Credentials..!");
+    @GetMapping("/orders/{userId}")
+    public UserOrderResponse getUserOrders(@PathVariable("userId") Long userId,
+                                           @AuthenticationPrincipal Jwt jwt) {
+        requireOwner(userId, jwt);
+        userService.findById(userId);
+        return new UserOrderResponse(userId, orderClient.getOrdersByUserId(userId));
+    }
 
-	}
+    @PostMapping("/orders")
+    @ResponseStatus(HttpStatus.CREATED)
+    public OrderResponse createOrder(@Valid @RequestBody CreateOrderRequest request,
+                                     @AuthenticationPrincipal Jwt jwt) {
+        userService.findById(Long.valueOf(jwt.getSubject()));
+        return orderClient.createOrder(request);
+    }
 
-	@GetMapping("/{id}")
-	public ResponseEntity<Optional<User>> getUser(@PathVariable Long id) {
-		return ResponseEntity.ok(userService.findById(id));
-	}
-
-	@GetMapping("/orders/{userId}")
-	public UserOrderResponse getUserOrders(@PathVariable Long userId) {
-
-		OrderResponse order = orderClient.getOrdersByUserId(userId);
-
-		return new UserOrderResponse(userId, List.of(order));
-	}
-
+    private static void requireOwner(Long id, Jwt jwt) {
+        if (!id.toString().equals(jwt.getSubject())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+    }
 }
