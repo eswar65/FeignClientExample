@@ -1,0 +1,21 @@
+# Eclipse and STS
+.metadata/
+.sonarlint/
+.settings/
+.classpath
+.project
+
+# Maven build
+target/
+
+# IntelliJ
+.idea/
+*.iml
+
+# H2 Database
+*.mv.db
+*.trace.db
+
+# Logs and secrets
+*.log
+.env
