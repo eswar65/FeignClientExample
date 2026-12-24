@@ -19,46 +19,228 @@ No hardcoded signing key, no unauthenticated H2 console. Health is public with d
 
 ## Run all services with Docker Compose (Windows PowerShell)
 
-Install/start Docker Desktop with Linux containers and ensure **Docker Compose v2** and Java 17+ are available.
-Stop locally running applications using port 8998 before starting Compose.
+### Step 1 — Install prerequisites
 
-From the repository root, generate the JWT keys and separate persistent H2 database passwords once:
+Install and start [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/) in Linux container mode.
+You need Docker Compose v2 and Java 17+ (to generate the signing keys); Maven is installed inside the build image.
+Stop any local Spring Boot application already using port 8998.
+
+```powershell
+docker --version
+docker compose version
+java -version
+```
+
+### Step 2 — Get the project
+
+For a new checkout:
+
+```powershell
+git clone https://github.com/eswar65/FeignClientExample.git
+cd FeignClientExample
+```
+
+If you already cloned it, check that your local changes are saved, then update from main:
+
+```powershell
+git status
+git switch main
+git pull --ff-only origin main
+```
+
+Docker-related files in the repository root:
+
+```text
+FeignClientExample/
+├── OrderService/
+├── OrderServiceWeb/
+├── ProductService/
+├── Dockerfile
+├── compose.yaml
+├── .dockerignore
+└── tools/
+    ├── GenerateJwtKeys.java
+    ├── Setup-Docker.ps1
+    └── docker-smoke.py
+```
+
+### Step 3 — Generate JWT keys and database credentials
+
+Run this once from the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/Setup-Docker.ps1
+```
+
+The setup script reuses existing RSA keys, generates separate H2 database passwords, and creates
+the Git-ignored `.env.docker` file. It never overwrites an existing environment file.
+Keep the keys and this file private; do not share or commit them.
+
+### Step 4 — Build and start all three services
+
+```powershell
 docker compose --env-file .env.docker up -d --build --wait
 ```
 
-The setup script reuses existing keys and never overwrites `.env.docker`. The build uses a Maven/Java 17 builder
-and a smaller Java 17 runtime, running with an unprivileged user. Compose starts ProductService, then OrderService,
-then OrderServiceWeb, waiting on each health endpoint.
+Compose builds the Maven modules in a Java 17 build image, copies each executable JAR into a smaller
+Java 17 runtime image, creates the network and persistent H2 named volumes, and starts the services in order.
+The runtime runs as a non-root user. Compose waits for each dependency's health check.
 
-Only OrderServiceWeb is published to the host, at **http://localhost:8998**. The other services communicate
-through Docker service DNS names (`http://product-service:8082` and `http://order-service:8081`).
-All containers get the public signing key; only OrderServiceWeb gets the private signing key. This setup injects
-secrets through environment variables for local development (visible to Docker administrators); do not use it
-unchanged in production. The ignored key files, `.env.docker`, and database files are excluded from the build context.
+```text
+Postman / Client
+       |
+       v
+localhost:8998 -> order-service-web:8998 (JWT issuer + H2 user database)
+                         |
+                         v
+                  order-service:8081 (H2 order database)
+                         |
+                         v
+                  product-service:8082 (product catalog)
+```
+
+| Service | Container port | Host access | Internal URL |
+| --- | --- | --- | --- |
+| OrderServiceWeb | 8998 | http://localhost:8998 | http://order-service-web:8998 |
+| OrderService | 8081 | Docker network only | http://order-service:8081 |
+| ProductService | 8082 | Docker network only | http://product-service:8082 |
+
+Only OrderServiceWeb is published to the host (loopback). The services communicate using Docker service names
+instead of localhost. All containers receive the public signing key; only OrderServiceWeb receives the private key.
+Secrets are injected via environment variables for local development (visible to Docker administrators); use managed
+secrets and TLS for production. Ignored key files, `.env.docker`, and databases are excluded from the build context.
+
+### Step 5 — Verify that all containers are healthy
 
 ```powershell
 docker compose --env-file .env.docker ps
-docker compose --env-file .env.docker logs -f
 Invoke-RestMethod http://localhost:8998/actuator/health
 ```
 
-Use the API walkthrough below to register, log in, create an order and fetch it. Python users can also run
-`python tools/docker-smoke.py` for an end-to-end smoke test; it creates a new random test user and order each run.
+Or open [http://localhost:8998/actuator/health](http://localhost:8998/actuator/health) in your browser.
+Expected response:
 
-To rebuild after code changes, run `docker compose --env-file .env.docker up -d --build --wait` again.
-To stop all services while preserving the named H2 data volumes:
-
-```powershell
-docker compose --env-file .env.docker down
+```json
+{"status":"UP"}
 ```
 
-Keep `.env.docker` and its database passwords alongside the volumes; deleting it and regenerating passwords will
-prevent access to existing H2 files. Do not run `down --volumes` unless you intentionally want to erase both local
-databases; if resetting user storage, rotate keys to prevent old tokens authorizing recycled user IDs.
-Do not print the resolved Compose configuration because it contains secret values; use `config --quiet` for validation.
+### Step 6 — Test the application using Postman
+
+Set the base URL to `http://localhost:8998`. For POST requests, select Body → raw → JSON; the content type is
+`application/json`. Use a new username and a locally chosen password (minimum 12 characters).
+
+**Register**
+
+```http
+POST http://localhost:8998/users/register
+Content-Type: application/json
+```
+
+```json
+{
+  "username": "eswar_demo",
+  "password": "EswarDemoPassword123",
+  "email": "eswar@example.test"
+}
+```
+
+Expected: HTTP 201, with the generated user ID, username and email (no password).
+A duplicate username returns HTTP 409; choose a new username or log in with the existing account.
+
+**Login**
+
+```http
+POST http://localhost:8998/users/login
+Content-Type: application/json
+```
+
+```json
+{
+  "username": "eswar_demo",
+  "password": "EswarDemoPassword123"
+}
+```
+
+Expected: HTTP 200, an `accessToken`, token type `Bearer`, and expiry in seconds. Copy just the access token and
+set Authorization → Bearer Token in Postman for the remaining requests. Never share an actual access token.
+
+**Create an order**
+
+```http
+POST http://localhost:8998/users/orders
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+```
+
+```json
+{
+  "productId": 101
+}
+```
+
+Expected: HTTP 201; the response contains the generated order ID, status CREATED and product details.
+Product IDs 101 (Laptop) and 102 (Mobile) are available in the catalog.
+
+**Retrieve the user's orders**
+
+```http
+GET http://localhost:8998/users/orders/1
+Authorization: Bearer <accessToken>
+```
+
+Replace 1 with the actual user ID returned by registration. Expected: HTTP 200 with `userId` and the orders
+array, including the order created above. Without a valid token the API returns HTTP 401; using another user's
+ID returns HTTP 403.
+
+For the equivalent PowerShell workflow see [API walkthrough](#api-walkthrough-powershell) below.
+If Python 3 is installed, run the end-to-end smoke test (creates a new random user and order each run):
+
+```powershell
+python tools/docker-smoke.py
+```
+
+### Step 7 — Manage containers
+
+| Command | Purpose |
+| --- | --- |
+| `docker ps` | List running containers |
+| `docker images` | List built images |
+| `docker volume ls` | List persistent volumes |
+| `docker network ls` | List Docker networks |
+| `docker compose --env-file .env.docker ps` | List services and health |
+| `docker compose --env-file .env.docker logs -f` | Follow logs from all services |
+| `docker compose --env-file .env.docker logs -f order-service` | Follow OrderService logs |
+| `docker compose --env-file .env.docker restart` | Restart services |
+| `docker compose --env-file .env.docker down` | Stop services, preserve data |
+
+After changing Java code, rebuild:
+
+```powershell
+docker compose --env-file .env.docker up -d --build --wait
+```
+
+Keep `.env.docker` and its database passwords alongside the volumes. Deleting it and regenerating passwords
+will prevent access to existing H2 files. **Do not run `docker compose down -v` unless you intentionally want
+to erase both databases.** If resetting the user database, rotate the signing key pair to invalidate tokens
+for recycled IDs.
+
+### Step 8 — Troubleshooting
+
+- **Docker engine unavailable:** start Docker Desktop and wait until it is running in Linux container mode.
+- **Port 8998 in use:** stop the existing Java application or container bound to that port.
+- **Missing credentials:** run the setup script from the repository root; preserve existing database passwords.
+- **Unhealthy container:** inspect `docker compose --env-file .env.docker ps` and its service logs.
+- **401 Unauthorized:** log in again and use the unexpired Bearer token.
+- **403 Forbidden:** use the authenticated user's own ID.
+- **Compose syntax validation:** use `docker compose --env-file .env.docker config --quiet`.
+  Do not print the resolved Compose configuration; it includes secret values.
+
+### Verification
+
+GitHub Actions reported success for the [Maven verification](https://github.com/eswar65/FeignClientExample/actions/runs/51485252883)
+and the [Docker Compose end-to-end smoke test](https://github.com/eswar65/FeignClientExample/actions/runs/51485253060),
+including startup, registration/login, authentication, token relay, creating/retrieving an order and ownership checks.
+The Windows-specific setup script still needs verification on your local machine.
 
 ## Run locally on Windows (PowerShell)
 
